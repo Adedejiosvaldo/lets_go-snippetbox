@@ -1,10 +1,13 @@
 package main
 
 import (
+	"database/sql"
 	"flag"
 	"log/slog"
 	"net/http"
 	"os"
+
+	_ "github.com/go-sql-driver/mysql"
 )
 
 type application struct {
@@ -15,30 +18,48 @@ func main() {
 	// getting conf from flag cli
 	addr := flag.String("addr", ":4000", "HTTP network address")
 	// parsing it to use it
+
+	dns := flag.String("dsn", "web:pass@/snippetbox?parseTime=true", "SQL data source")
+
 	flag.Parse()
 
 	// adding logger
 	logger := slog.New((slog.NewTextHandler(os.Stdout, nil)))
+
+	db, err := openDB(*dns)
+	if err != nil {
+		logger.Error(err.Error())
+		os.Exit(1)
+	}
+
+	// close the connection right before the main app closes
+	defer db.Close()
 
 	//
 	app := &application{
 		logger: logger,
 	}
 
-	fileServer := http.FileServer(http.Dir("./ui/static/"))
-	mux := http.NewServeMux()
-
-	// File server for static files. Stripes prefix before serving files.
-	mux.Handle("/static/", http.StripPrefix("/static", fileServer))
-
-	mux.HandleFunc("GET /{$}", app.home)
-	mux.HandleFunc("GET /snippet/view", app.snippetView)
-	mux.HandleFunc("GET /snippet/create", app.snippetCreate)
-	mux.HandleFunc("POST /snippet/create", app.snippetCreatePost)
 	logger.Info("starting server", "addr", *addr)
 
-	err := http.ListenAndServe(*addr, mux)
+	err = http.ListenAndServe(*addr, app.routes())
 	logger.Error(err.Error())
 	os.Exit(1)
+
+}
+
+func openDB(dsn string) (*sql.DB, error) {
+	db, err := sql.Open("mysql", dsn)
+
+	if err != nil {
+		return nil, err
+	}
+
+	err = db.Ping()
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
 
 }
